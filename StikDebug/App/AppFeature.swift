@@ -15,6 +15,7 @@ enum AppFeature: String, CaseIterable, Identifiable {
     case processes
     case launchApps = "launchapps"
     case location
+    case liveContainer = "livecontainer"
     case settings
 
     var id: String {
@@ -41,6 +42,8 @@ enum AppFeature: String, CaseIterable, Identifiable {
             return "Processes"
         case .location:
             return "Location"
+        case .liveContainer:
+            return "LiveContainer"
         case .settings:
             return "Settings"
         }
@@ -66,6 +69,8 @@ enum AppFeature: String, CaseIterable, Identifiable {
             return "Inspect running apps"
         case .location:
             return "Simulate GPS location"
+        case .liveContainer:
+            return "Enable JIT for apps in this LiveContainer"
         case .settings:
             return "Configure StikDebug"
         }
@@ -100,6 +105,8 @@ enum AppFeature: String, CaseIterable, Identifiable {
             return "rectangle.stack.person.crop"
         case .location:
             return "location"
+        case .liveContainer:
+            return "shippingbox.fill"
         case .settings:
             return "gearshape.fill"
         }
@@ -126,6 +133,8 @@ enum AppFeature: String, CaseIterable, Identifiable {
             ProcessInspectorView()
         case .location:
             LocationSimulationView()
+        case .liveContainer:
+            LiveContainerAppsView()
         case .settings:
             SettingsView()
         }
@@ -133,6 +142,10 @@ enum AppFeature: String, CaseIterable, Identifiable {
 }
 
 extension AppFeature {
-    static let mainTabs: [AppFeature] = [.home, .tools, .settings]
-    static let toolList: [AppFeature] = [.launchApps, .scripts, .console, .deviceInfo, .profiles, .processes, .location]
+    static var mainTabs: [AppFeature] {
+        LiveContainerBridge.isRunningInLiveContainer
+            ? [.home, .liveContainer, .tools, .settings]
+            : [.home, .tools, .settings]
+    }
+    static let toolList: [AppFeature] = [.launchApps, .scripts, .console, .deviceInfo, .profiles, .processes, .location, .liveContainer]
 }

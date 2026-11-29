@@ -11,6 +11,7 @@ struct HomeView: View {
     @AppStorage("autoQuitAfterEnablingJIT") private var doAutoQuitAfterEnablingJIT = false
     @AppStorage("bundleID") private var bundleID: String = ""
     @AppStorage(UserDefaults.Keys.confirmExternalJITRequests) private var confirmExternalJITRequests = true
+    @AppStorage("primaryTabSelection") private var primaryTabSelection: String = AppFeature.home.id
 
     @State private var hasAppeared = false
     @State private var pendingJITEnableConfiguration: JITEnableConfiguration?
@@ -19,6 +20,7 @@ struct HomeView: View {
     @State private var pendingExternalURLAction: HomeExternalAction?
     @State private var pendingLiveContainerApp: JITWarningApp?
     @State private var pendingStikDebugApp: JITWarningApp?
+    @State private var pendingOwnLiveContainerApp: JITWarningApp?
     @State private var scriptRunModel: RunJSViewModel?
     @State private var isShowingPIDJIT = false
 
@@ -36,7 +38,10 @@ struct HomeView: View {
 
     var body: some View {
         InstalledAppsListView(onSelectApp: { selectedBundle, selectedName in
-            if selectedBundle == Bundle.main.bundleIdentifier {
+            if LiveContainerBridge.isOwnHost(bundleID: selectedBundle) {
+                // StikDebug is a guest of this very LiveContainer: relaunching it would kill StikDebug.
+                pendingOwnLiveContainerApp = JITWarningApp(bundleID: selectedBundle, name: selectedName)
+            } else if selectedBundle == Bundle.main.bundleIdentifier {
                 pendingStikDebugApp = JITWarningApp(bundleID: selectedBundle, name: selectedName)
             } else if selectedName.localizedCaseInsensitiveContains("LiveContainer") {
                 pendingLiveContainerApp = JITWarningApp(bundleID: selectedBundle, name: selectedName)
@@ -102,6 +107,28 @@ struct HomeView: View {
             }
         } message: { _ in
             Text("StikDebug isn't meant to enable JIT for LiveContainer manually. Select StikDebug in LiveContainer settings, enable \"Run with JIT\" for your app, then open your app normally. It will automatically jump back here.")
+        }
+        .alert(
+            "StikDebug is running inside this LiveContainer",
+            isPresented: Binding(
+                get: { pendingOwnLiveContainerApp != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        pendingOwnLiveContainerApp = nil
+                    }
+                }
+            ),
+            presenting: pendingOwnLiveContainerApp
+        ) { _ in
+            Button("Cancel", role: .cancel) {
+                pendingOwnLiveContainerApp = nil
+            }
+            Button("Open LiveContainer Apps") {
+                pendingOwnLiveContainerApp = nil
+                primaryTabSelection = AppFeature.liveContainer.id
+            }
+        } message: { _ in
+            Text("Relaunching the LiveContainer that hosts StikDebug would close StikDebug before JIT can be enabled. Pick the app from the LiveContainer tab instead: it opens in a Multitask window and StikDebug attaches to it.")
         }
         .alert(
             "Enable JIT for StikDebug?",
@@ -293,6 +320,16 @@ struct HomeView: View {
     private func performExternalURLAction(_ action: HomeExternalAction) {
         switch action {
         case .enableJIT(let config):
+            // A request for an app installed in this LiveContainer (e.g. Henge's "Turn on JIT when
+            // it opens"): it is not installed on the device, so launch it in a Multitask window
+            // and attach to that process instead of asking debugserver for the bundle ID.
+            if config.pid == nil, let bundleID = config.bundleID,
+               let guest = LiveContainerJITController.guestApp(bundleID: bundleID) {
+                let script = config.scriptData.map { (data: $0, name: config.scriptName ?? "\(guest.displayName).js") }
+                primaryTabSelection = AppFeature.liveContainer.id
+                LiveContainerJITController.shared.enableJIT(for: guest, scriptOverride: script)
+                return
+            }
             if hasAppeared {
                 startJITInBackground(
                     bundleID: config.bundleID,
@@ -445,7 +482,20 @@ struct HomeView: View {
                 scriptData = preferred.data
             }
 
-            let resumeBundleID = pid == nil ? nil : bundleID
+            // Never "return" to the LiveContainer StikDebug lives in: relaunching it would kill StikDebug
+            // (and the Multitask window of the target app).
+            // LiveContainer's "StikDebug (Another LiveContainer/Multitask)" flow sends the host's
+            // bundle ID with the PID of a LiveProcess. Without an app-specific script there is no
+            // way to look one up, so on TXM devices fall back to universal.js (attaching without a
+            // script does not enable JIT there).
+            if scriptData == nil, pid != nil, ProcessInfo.processInfo.hasTXM,
+               LiveContainerBridge.isOwnHost(bundleID: bundleID),
+               let universal = LiveContainerJITScript.bundledScript(ScriptResource(resourceName: "universal", fileName: "universal.js")) {
+                scriptData = universal.data
+                scriptName = universal.name
+            }
+
+            let resumeBundleID = (pid == nil || LiveContainerBridge.isOwnHost(bundleID: bundleID)) ? nil : bundleID
 
             var callback: DebugAppCallback? = nil
             if ProcessInfo.processInfo.hasTXM, let sd = scriptData {
@@ -473,7 +523,10 @@ struct HomeView: View {
                 DispatchQueue.main.async {
                     LogManager.shared.addInfoLog("Debug process completed for \(bundleID ?? String(pid ?? 0))")
 
-                    if doAutoQuitAfterEnablingJIT {
+                    // Inside LiveContainer's main process exit(0) would also tear down LiveContainer
+                    // and the Multitask window that just received JIT.
+                    if doAutoQuitAfterEnablingJIT,
+                       !LiveContainerBridge.isRunningInLiveContainer || LiveContainerBridge.isRunningInLiveProcess {
                         exit(0)
                     }
                 }

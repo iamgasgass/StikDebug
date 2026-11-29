@@ -428,8 +428,10 @@ private struct KeyboardTapDismissal: UIViewRepresentable {
 }
 
 func connectLocalDevVPN() {
-    let callbackScheme = ProcessInfo.processInfo.environment["LC_HOME_PATH"] != nil
-        ? "livecontainer"
+    // Inside LiveContainer, return to the LiveContainer copy that hosts StikDebug
+    // (livecontainer, livecontainer2, ...), not to a StikDebug install that may not exist.
+    let callbackScheme = LiveContainerBridge.isRunningInLiveContainer
+        ? LiveContainerBridge.hostURLScheme
         : "stikdebug"
     guard let url = URL(string: "localdevvpn://enable?scheme=\(callbackScheme)") else { return }
     UIApplication.shared.open(url, options: [:]) { opened in

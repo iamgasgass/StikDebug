@@ -865,7 +865,11 @@ final class JITEnableContext {
     }
 
     func debugApp(withBundleID bundleID: String, logger: LogFunc?, jsCallback: DebugAppCallback?) -> Bool {
-        runDebugSession(logger: logger, callback: jsCallback) { remoteServer in
+        if LiveContainerBridge.launchWouldTerminateSelf(bundleID: bundleID) {
+            emitLog(Self.sameLiveContainerMessage, logger: logger)
+            return false
+        }
+        return runDebugSession(logger: logger, callback: jsCallback) { remoteServer in
             try withProcessControl(remoteServer: remoteServer) { processControl in
                 var pid: UInt64 = 0
                 let ffiError = bundleID.withCString { bundleID in
@@ -884,10 +888,24 @@ final class JITEnableContext {
     }
 
     func debugApp(withPID pid: Int32, logger: LogFunc?, jsCallback: DebugAppCallback?) -> Bool {
-        runDebugSession(logger: logger, callback: jsCallback) { _ in pid }
+        if LiveContainerBridge.isOwnProcess(pid: pid) {
+            emitLog("PID \(pid) is StikDebug's own process. StikDebug can't attach to itself; inside LiveContainer, start the target app in a Multitask window instead (LiveContainer tab).", logger: logger)
+            return false
+        }
+        return runDebugSession(logger: logger, callback: jsCallback) { _ in pid }
     }
 
+    static let sameLiveContainerMessage = "This is the LiveContainer StikDebug is running in. Relaunching it with a debugger would close StikDebug before JIT can be enabled. Use the LiveContainer tab in StikDebug (or LiveContainer's \"StikDebug (Another LiveContainer/Multitask)\" option with Multitask) to start the app in a separate process."
+
     func launchAppWithoutDebug(_ bundleID: String, logger: LogFunc?) -> Bool {
+        if LiveContainerBridge.launchWouldTerminateSelf(bundleID: bundleID) {
+            emitLog(Self.sameLiveContainerMessage, logger: logger)
+            return false
+        }
+        return launchAppWithoutDebugUnchecked(bundleID, logger: logger)
+    }
+
+    private func launchAppWithoutDebugUnchecked(_ bundleID: String, logger: LogFunc?) -> Bool {
         do {
             let pid = try withConnectedRemoteServer { remoteServer in
                 try withProcessControl(remoteServer: remoteServer) { processControl in
@@ -913,6 +931,10 @@ final class JITEnableContext {
     }
 
     func relaunchApp(_ bundleID: String, logger: LogFunc? = nil) -> Bool {
+        if LiveContainerBridge.launchWouldTerminateSelf(bundleID: bundleID) {
+            emitLog(Self.sameLiveContainerMessage, logger: logger)
+            return false
+        }
         do {
             let pid = try withConnectedRemoteServer { remoteServer in
                 try relaunchApp(bundleID, remoteServer: remoteServer)
@@ -927,6 +949,10 @@ final class JITEnableContext {
     }
 
     func relaunchApp(_ bundleID: String, usingRemoteServer remoteServer: OpaquePointer, logger: LogFunc? = nil) -> Bool {
+        if LiveContainerBridge.launchWouldTerminateSelf(bundleID: bundleID) {
+            emitLog(Self.sameLiveContainerMessage, logger: logger)
+            return false
+        }
         do {
             let pid = try relaunchApp(bundleID, remoteServer: remoteServer)
             emitLog("Returned to \(bundleID) (PID \(pid))", logger: logger)

@@ -137,6 +137,8 @@ struct MainTabView: View {
             }
         case "clear-location", "stop-location":
             pendingLocationAction = .clear
+        case "livecontainer", "livecontainer-apps":
+            openFeature(id: AppFeature.liveContainer.id)
         default:
             break
         }

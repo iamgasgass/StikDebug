@@ -1,3 +1,7 @@
+> [!NOTE]
+> **StikDebug-LC fork** — this fork can run *inside* LiveContainer and enable JIT for another app installed in the
+> **same** LiveContainer (via a LiveContainer Multitask window + attach by PID). See [LIVECONTAINER.md](LIVECONTAINER.md).
+
 <div align="center">
    <img width="217" height="217" src="/assets/StikDebug.png" alt="Logo">
 </div>
